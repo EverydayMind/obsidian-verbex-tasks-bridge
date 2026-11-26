@@ -19,12 +19,13 @@ export function fakeApi(result: string | ((line: string, path: string) => unknow
 }
 
 export function ports(
-  options: { host?: boolean; hostSupported?: () => boolean; api?: FakeApi; tasks?: TasksStatus; notes?: Record<string, string> } = {},
+  options: { host?: boolean; locale?: 'ko' | 'en'; hostSupported?: () => boolean; api?: FakeApi; tasks?: TasksStatus; notes?: Record<string, string> } = {},
 ): BridgePorts {
   const notes = options.notes ?? {}
   return {
     hostSupported: options.hostSupported ?? (() => options.host ?? true),
     tasks: () => options.tasks ?? (options.api ? { state: 'ready', version: '8.6.0', api: options.api } : { state: 'missing' }),
+    locale: () => options.locale ?? 'en',
     noteExists: (path) => path in notes,
     readNote: async (path) => notes[path] ?? '',
   }

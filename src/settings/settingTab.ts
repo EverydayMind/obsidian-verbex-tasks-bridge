@@ -1,6 +1,8 @@
 import { App, Plugin, PluginSettingTab, Setting, getLanguage } from 'obsidian'
 import { hostSupport, pickLocale, tasksStatus } from '../provider/hostSupport'
 import { agentSkillNames } from '../provider/agentSkills'
+import { unavailableReason } from '../provider/availability'
+import { TOOL_NAMES } from '../provider/protocol'
 
 type Text = { ko: string; en: string }
 const T = {
@@ -14,6 +16,8 @@ const T = {
   tOff: { ko: '꺼짐: 설정의 커뮤니티 플러그인에서 켜십시오.', en: 'Not enabled: turn it on in Settings → Community plugins.' } as Text,
   tOn: { ko: '켜짐', en: 'Enabled' } as Text,
   tNoApi: { ko: '켜짐, 그러나 필요한 API가 없습니다. Tasks를 업데이트하십시오.', en: 'Enabled, but the API it needs is missing. Update Tasks.' } as Text,
+  toolOk: { ko: '사용 가능', en: 'Available' } as Text,
+  toolNo: { ko: '지금 쓸 수 없음: ', en: 'Not available right now: ' } as Text,
   skills: { ko: 'Verbex에 제공하는 Skill', en: 'Skills offered to Verbex' } as Text,
   note: {
     ko: '작업 완료(반복 포함) 결과 줄만 계산합니다. 파일은 쓰지 않으며, 반영은 Verbex의 승인을 거친 편집으로만 이루어집니다.',
@@ -43,6 +47,10 @@ export class BridgeSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName(t(T.tasks))
       .setDesc(status.state === 'missing' ? t(T.tOff) : `${status.state === 'ready' ? t(T.tOn) : t(T.tNoApi)}${version}`)
+    for (const tool of TOOL_NAMES) {
+      const reason = unavailableReason(tool, status, locale)
+      new Setting(containerEl).setName(tool).setDesc(reason ? `${t(T.toolNo)}${reason}` : t(T.toolOk))
+    }
     new Setting(containerEl).setName(t(T.skills)).setDesc(agentSkillNames(locale).join(', ') || '-')
   }
 }

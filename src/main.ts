@@ -33,6 +33,7 @@ export default class VerbexTasksBridge extends Plugin {
       {
         hostSupported: () => hostSupport(app) === 'supported',
         tasks: () => tasksStatus(app),
+        locale: obsidianLocale,
         noteExists: (path) => {
           const file = app.vault.getAbstractFileByPath(path)
           return !!file && 'extension' in file && (file as TFile).extension.toLowerCase() === 'md'

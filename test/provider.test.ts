@@ -51,7 +51,7 @@ describe('describe()', () => {
   it('does not depend on Tasks: identical descriptor with Tasks missing, without an API or ready', async () => {
     const api = fakeApi()
     const outputs = await Promise.all(
-      [{ state: 'missing' }, { state: 'api_unavailable' }, { state: 'ready', api }].map((tasks) => setup({ tasks: tasks as never }).describe()),
+      [{ state: 'missing' }, { state: 'api_unavailable', missing: ['apiV1'] }, { state: 'ready', api }].map((tasks) => setup({ tasks: tasks as never }).describe()),
     )
     expect(JSON.stringify(outputs[0])).toBe(JSON.stringify(outputs[1]))
     expect(JSON.stringify(outputs[0])).toBe(JSON.stringify(outputs[2]))
@@ -92,9 +92,10 @@ describe('callTool: setup errors', () => {
     expect(texts(result)).toBe('Tasks is not enabled; turn it on in Settings → Community plugins.')
   })
   it('API or method missing: TASKS_API_UNAVAILABLE names the installed version', async () => {
-    const result = await setup({ tasks: { state: 'api_unavailable', version: '7.0.0' } }).call('toggle_done', { line: LINE, path: PATH })
+    const result = await setup({ tasks: { state: 'api_unavailable', version: '7.0.0', missing: ['apiV1'] } }).call('toggle_done', { line: LINE, path: PATH })
     expect(errorOf(result)).toEqual({ code: 'TASKS_API_UNAVAILABLE', retryable: false })
     expect(texts(result)).toContain('7.0.0')
+    expect(texts(result)).toContain('apiV1')
   })
   it('a thrown error, a rejected promise and a non-text return: TASKS_FAILED', async () => {
     const thrown = fakeApi(() => {

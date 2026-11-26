@@ -1,3 +1,4 @@
+import { buildToolAvailability } from './availability'
 import { describeAgentAssets, readAgentAsset } from './agentSkills'
 import { MAX_LINE_CHARS, MAX_PATH_CHARS, buildDescriptor } from './descriptor'
 import type { TasksStatus } from './hostSupport'
@@ -14,6 +15,8 @@ export type BridgePorts = {
   /** True while a host advertising host-capabilities-v1 is loaded. Read on every call. */
   hostSupported(): boolean
   tasks(): TasksStatus
+  /** Obsidian UI language, for the people-facing reasons of toolAvailability(). */
+  locale(): 'ko' | 'en'
   noteExists(path: string): boolean
   readNote(path: string): Promise<string>
 }
@@ -33,6 +36,7 @@ export const ERROR_CODES = [
   'INTERNAL',
   'HOST_UNSUPPORTED',
   'TASKS_DISABLED',
+  'TASKS_NOT_READY',
   'TASKS_API_UNAVAILABLE',
   'TASKS_FAILED',
 ] as const
@@ -98,10 +102,12 @@ async function toolToggleDone(ports: BridgePorts, args: unknown): Promise<ToolRe
   const status = ports.tasks()
   if (status.state === 'missing')
     return errorResult('TASKS_DISABLED', 'Tasks is not enabled; turn it on in Settings → Community plugins.')
+  if (status.state === 'not_loaded')
+    return errorResult('TASKS_NOT_READY', 'The Tasks plugin has not finished loading yet. Try again in a few seconds.', true)
   if (status.state === 'api_unavailable')
     return errorResult(
       'TASKS_API_UNAVAILABLE',
-      `The installed Tasks plugin${status.version ? ` (version ${status.version})` : ''} does not offer apiV1.executeToggleTaskDoneCommand. Update the Tasks plugin.`,
+      `The installed Tasks plugin${status.version ? ` (version ${status.version})` : ''} does not offer ${status.missing.join(', ') || 'apiV1.executeToggleTaskDoneCommand'}. Update the Tasks plugin.`,
     )
 
   let markdown: string
@@ -141,6 +147,8 @@ async function toolToggleDone(ports: BridgePorts, args: unknown): Promise<ToolRe
   return { content: [{ type: 'text', text }], _meta: { [META_EVIDENCE_PATHS]: [path] } }
 }
 
+const HOST_MEMBERS = ['describeAssets', 'readAsset', 'toolAvailability']
+
 export function createBridgeRuntime(ports: BridgePorts, version: string): BridgeRuntime {
   let disposed = false
   const provider: Record<string, unknown> = {
@@ -166,7 +174,7 @@ export function createBridgeRuntime(ports: BridgePorts, version: string): Bridge
     },
     async dispose(): Promise<void> {
       disposed = true
-      for (const member of ['describeAssets', 'readAsset']) Reflect.deleteProperty(provider, member)
+      for (const member of HOST_MEMBERS) Reflect.deleteProperty(provider, member)
     },
   }
 
@@ -184,6 +192,13 @@ export function createBridgeRuntime(ports: BridgePorts, version: string): Bridge
         writable: true,
         configurable: true,
       })
+      // host-capabilities-v1 section 8: hide-only availability, read live and never part of the approval digest.
+      Object.defineProperty(provider, 'toolAvailability', {
+        value: () => buildToolAvailability(() => ports.tasks(), () => ports.locale()),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
       Object.defineProperty(provider, 'readAsset', {
         value: (request: unknown) => {
           if (disposed) throw new Error('Provider disposed')
@@ -194,7 +209,7 @@ export function createBridgeRuntime(ports: BridgePorts, version: string): Bridge
         configurable: true,
       })
     } else if (!supported && present) {
-      for (const member of ['describeAssets', 'readAsset']) Reflect.deleteProperty(provider, member)
+      for (const member of HOST_MEMBERS) Reflect.deleteProperty(provider, member)
     }
     return supported
   }
@@ -205,7 +220,7 @@ export function createBridgeRuntime(ports: BridgePorts, version: string): Bridge
     syncHostMembers,
     dispose() {
       disposed = true
-      for (const member of ['describeAssets', 'readAsset']) Reflect.deleteProperty(provider, member)
+      for (const member of HOST_MEMBERS) Reflect.deleteProperty(provider, member)
     },
   }
 }

@@ -52,10 +52,14 @@ describe('tasksStatus', () => {
   it('reports missing, api_unavailable and ready', () => {
     expect(tasksStatus(app({}, []))).toEqual({ state: 'missing' })
     expect(tasksStatus(app({ 'obsidian-tasks-plugin': tasks({ apiV1: api }) }, []))).toEqual({ state: 'missing' })
-    expect(tasksStatus(app({ 'obsidian-tasks-plugin': tasks({}) }))).toEqual({ state: 'api_unavailable', version: '8.6.0' })
-    expect(tasksStatus(app({ 'obsidian-tasks-plugin': tasks({ apiV1: {} }) }))).toEqual({ state: 'api_unavailable', version: '8.6.0' })
-    expect(tasksStatus(app({ 'obsidian-tasks-plugin': tasks({ apiV1: { executeToggleTaskDoneCommand: 1 } }) }))).toEqual({ state: 'api_unavailable', version: '8.6.0' })
+    expect(tasksStatus(app({ 'obsidian-tasks-plugin': tasks({}) }))).toEqual({ state: 'api_unavailable', version: '8.6.0', missing: ['apiV1'] })
+    expect(tasksStatus(app({ 'obsidian-tasks-plugin': tasks({ apiV1: {} }) }))).toEqual({ state: 'api_unavailable', version: '8.6.0', missing: ['apiV1.executeToggleTaskDoneCommand'] })
+    expect(tasksStatus(app({ 'obsidian-tasks-plugin': tasks({ apiV1: { executeToggleTaskDoneCommand: 1 } }) }))).toEqual({ state: 'api_unavailable', version: '8.6.0', missing: ['apiV1.executeToggleTaskDoneCommand'] })
     expect(tasksStatus(app({ 'obsidian-tasks-plugin': tasks({ apiV1: api }) }))).toEqual({ state: 'ready', version: '8.6.0', api })
+  })
+  it('reports an enabled plugin that has no instance yet as not_loaded', () => {
+    const registry = { plugins: { plugins: {}, enabledPlugins: new Set(['obsidian-tasks-plugin']) } }
+    expect(tasksStatus(registry)).toEqual({ state: 'not_loaded', version: undefined })
   })
   it('reads apiV1 as a getter on every call and never throws', () => {
     let reads = 0

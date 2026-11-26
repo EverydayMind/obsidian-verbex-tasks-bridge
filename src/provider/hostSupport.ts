@@ -1,3 +1,4 @@
+import { REQUIRED_API } from './capabilities'
 import { TASKS_PLUGIN_ID, HOST_ADVERTISEMENT, HOST_CAPABILITIES_CONTRACT, VERBEX_PLUGIN_ID } from './protocol'
 
 export type HostSupport = 'supported' | 'not_found' | 'unknown'
@@ -40,28 +41,31 @@ export function verbexNeedsUpdate(app: unknown): boolean {
   return pluginEnabled(app, VERBEX_PLUGIN_ID) && hostSupport(app) !== 'supported'
 }
 
-/** The part of the Tasks plugin apiV1 this Bridge calls. */
-export type TasksApiLike = { executeToggleTaskDoneCommand?: unknown }
-
 export type TasksStatus =
   | { state: 'missing' }
-  | { state: 'api_unavailable'; version?: string }
+  /** Enabled in the registry but the plugin instance is not there yet (start-up). Transient. */
+  | { state: 'not_loaded'; version?: string }
+  /** `missing` lists the absent pieces, e.g. ["apiV1"] or ["apiV1.executeToggleTaskDoneCommand"]. */
+  | { state: 'api_unavailable'; version?: string; missing: string[] }
   | { state: 'ready'; version?: string; api: { executeToggleTaskDoneCommand(line: string, path: string): unknown } }
 
 /**
  * Reads the Tasks plugin state through the plugin registry. Never throws. apiV1 is a getter on the Tasks plugin
- * (it builds a small object), so it is read here on every call and never cached.
+ * (it builds a small object), so it is read once per probe and never cached. What counts as "has the API" comes
+ * from REQUIRED_API, the same table the availability report uses.
  */
 export function tasksStatus(app: unknown): TasksStatus {
   try {
     const registry = registryOf(app)
     if (!registry?.enabledPlugins?.has(TASKS_PLUGIN_ID)) return { state: 'missing' }
-    const plugin = registry.plugins?.[TASKS_PLUGIN_ID] as { apiV1?: unknown; manifest?: { version?: unknown } } | undefined
+    const plugin = registry.plugins?.[TASKS_PLUGIN_ID] as (Record<string, unknown> & { manifest?: { version?: unknown } }) | undefined
     const version = typeof plugin?.manifest?.version === 'string' ? plugin.manifest.version : undefined
-    if (!plugin) return { state: 'api_unavailable', version }
-    const api = plugin.apiV1 as TasksApiLike | undefined
-    if (!api || typeof api !== 'object' || typeof api.executeToggleTaskDoneCommand !== 'function')
-      return { state: 'api_unavailable', version }
+    if (!plugin) return { state: 'not_loaded', version }
+    const need = REQUIRED_API.toggle_done
+    const api = plugin[need.object] as Record<string, unknown> | undefined
+    if (!api || typeof api !== 'object') return { state: 'api_unavailable', version, missing: [need.object] }
+    const missing = need.members.filter((member) => typeof api[member] !== 'function').map((member) => `${need.object}.${member}`)
+    if (missing.length) return { state: 'api_unavailable', version, missing }
     return { state: 'ready', version, api: api as { executeToggleTaskDoneCommand(line: string, path: string): unknown } }
   } catch {
     return { state: 'missing' }
