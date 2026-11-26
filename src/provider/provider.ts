@@ -57,7 +57,7 @@ const boundedMessage = (error: unknown): string => {
 export function normalizeNotePath(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined
   const value = raw.trim().replace(/\\/g, '/').replace(/^\/+/, '')
-  if (!value || value.length > MAX_PATH_CHARS || /[\u0000-\u001f]/.test(value)) return undefined
+  if (!value || value.length > MAX_PATH_CHARS || Array.from(value).some((char) => char.charCodeAt(0) < 32)) return undefined
   if (value.split('/').some((part) => part === '..' || part === '.' || part === '')) return undefined
   if (!/\.md$/i.test(value)) return undefined
   return value
@@ -128,8 +128,7 @@ async function toolToggleDone(ports: BridgePorts, args: unknown): Promise<ToolRe
 
   let output: unknown
   try {
-    output = status.api.executeToggleTaskDoneCommand(line, path)
-    if (output && typeof (output as { then?: unknown }).then === 'function') output = await (output as Promise<unknown>)
+    output = await Promise.resolve(status.api.executeToggleTaskDoneCommand(line, path))
   } catch (error) {
     return errorResult('TASKS_FAILED', `The Tasks plugin could not check off this line: ${boundedMessage(error)}`)
   }

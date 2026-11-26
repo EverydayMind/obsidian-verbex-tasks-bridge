@@ -5,24 +5,24 @@ import { unavailableReason } from '../provider/availability'
 import { TOOL_NAMES } from '../provider/protocol'
 
 type Text = { ko: string; en: string }
-const T = {
-  host: { ko: 'Verbex 지원', en: 'Verbex support' } as Text,
-  hostYes: { ko: '예: Verbex가 host-capabilities-v1을 알립니다.', en: 'Yes: Verbex advertises host-capabilities-v1.' } as Text,
+const T: Record<string, Text> = {
+  host: { ko: 'Verbex 지원', en: 'Verbex support' },
+  hostYes: { ko: '예: Verbex가 host-capabilities-v1을 알립니다.', en: 'Yes: Verbex advertises host-capabilities-v1.' },
   hostNo: {
     ko: '아니요: Verbex가 없거나 업데이트가 필요합니다. 이 상태에서는 도구가 노출되지 않습니다.',
     en: 'No: Verbex is missing or needs an update. No tools are exposed in this state.',
-  } as Text,
-  tasks: { ko: 'Tasks', en: 'Tasks' } as Text,
-  tOff: { ko: '꺼짐: 설정의 커뮤니티 플러그인에서 켜십시오.', en: 'Not enabled: turn it on in Settings → Community plugins.' } as Text,
-  tOn: { ko: '켜짐', en: 'Enabled' } as Text,
-  tNoApi: { ko: '켜짐, 그러나 필요한 API가 없습니다. Tasks를 업데이트하십시오.', en: 'Enabled, but the API it needs is missing. Update Tasks.' } as Text,
-  toolOk: { ko: '사용 가능', en: 'Available' } as Text,
-  toolNo: { ko: '지금 쓸 수 없음: ', en: 'Not available right now: ' } as Text,
-  skills: { ko: 'Verbex에 제공하는 Skill', en: 'Skills offered to Verbex' } as Text,
+  },
+  tasks: { ko: 'Tasks', en: 'Tasks' },
+  tOff: { ko: '꺼짐: 설정의 커뮤니티 플러그인에서 켜십시오.', en: 'Not enabled: turn it on in Settings → Community plugins.' },
+  tOn: { ko: '켜짐', en: 'Enabled' },
+  tNoApi: { ko: '켜짐, 그러나 필요한 API가 없습니다. Tasks를 업데이트하십시오.', en: 'Enabled, but the API it needs is missing. Update Tasks.' },
+  toolOk: { ko: '사용 가능', en: 'Available' },
+  toolNo: { ko: '지금 쓸 수 없음: ', en: 'Not available right now: ' },
+  skills: { ko: 'Verbex에 제공하는 Skill', en: 'Skills offered to Verbex' },
   note: {
     ko: '작업 완료(반복 포함) 결과 줄만 계산합니다. 파일은 쓰지 않으며, 반영은 Verbex의 승인을 거친 편집으로만 이루어집니다.',
     en: 'Only computes the result line(s) of checking off a task, including recurrence. It never writes a file; applying the result goes through an edit that Verbex asks you to approve.',
-  } as Text,
+  },
 }
 
 export class BridgeSettingTab extends PluginSettingTab {
