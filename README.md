@@ -7,7 +7,7 @@ It is a small provider for the agentinterop protocol (v1). It has no commands, n
 ## Requirements
 
 - **Verbex 0.2.0 or later** (the first Verbex release that hosts Bridges; it advertises `host-capabilities-v1`). Without it the Bridge offers no tools and shows one notice per session when an older Verbex is enabled: "Verbex Tasks Bridge needs a newer Verbex."
-- The **Tasks** plugin (`obsidian-tasks-plugin`), enabled. The Bridge calls its `apiV1.executeToggleTaskDoneCommand(line, path)` (checked against the 8.6.0 source of that API).
+- The **Tasks** plugin (`obsidian-tasks-plugin`), enabled. The Bridge calls its `apiV1.executeToggleTaskDoneCommand(line, path)` (checked against the 8.6.0 source of that API, and run in Obsidian against Tasks 8.6.0 and 8.7.0).
 
 ## What it adds to Verbex
 
