@@ -148,6 +148,131 @@ describe('callTool: argument validation (the Tasks API is never called)', () => 
     // leading whitespace is part of the line
     await bad({ line: RECURRING, path: PATH }, /not in the note/)
   })
+  it('ranks closest task line candidates (normalized spaces first, then edit distance), caps at 5, and includes evidencePaths', async () => {
+    const readPaths: string[] = []
+    const lines = [
+      '# Tasks',
+      'plain text line that is not a task',
+      '- [ ] Pay rent 🔁 every month 📅 2026-12-99',
+      '- [ ] Pay tent 🔁 every month 📅 2026-12-01',
+      `  ${RECURRING}`,
+      '- [ ] Completely unrelated alpha',
+      '- [ ] Completely unrelated beta',
+      '- [ ] Completely unrelated gamma',
+      '- [ ] Pay rent 🔁 every month 📅 2026-12-02',
+    ]
+    const otherNote = '- [ ] Pay rent 🔁 every month 📅 2026-12-01'
+    const runtime = createBridgeRuntime(
+      {
+        ...ports({ api: fakeApi(), notes: { [PATH]: lines.join('\n'), 'Other.md': otherNote } }),
+        readNote: async (p) => {
+          readPaths.push(p)
+          return p === PATH ? lines.join('\n') : otherNote
+        },
+      },
+      '0.1.0',
+    )
+    const call = runtime.provider.callTool as (n: string, a: unknown) => Promise<any>
+    const result = await call('toggle_done', { line: RECURRING, path: PATH })
+    expect(result.isError).toBe(true)
+    expect(errorOf(result)).toEqual({ code: 'INVALID_ARGUMENT', retryable: false })
+    expect(evidenceOf(result)).toEqual([PATH])
+    expect(readPaths).toEqual([PATH])
+    const text = texts(result)
+    expect(text).toContain(`showing 5 of 7 task lines`)
+    const candidateLines = text.split('\n').filter((entry) => entry.startsWith('- line '))
+    expect(candidateLines).toHaveLength(5)
+    // Normalized-whitespace exact match (line 5 with leading spaces) must be ranked first as a JSON string.
+    expect(candidateLines[0]).toBe(`- line 5: ${JSON.stringify(`  ${RECURRING}`)}`)
+    // Next closest by character edit distance: 1-char diffs (line 4 and line 9) before 2-char diff (line 3).
+    expect(candidateLines[1]).toBe(`- line 4: ${JSON.stringify(lines[3])}`)
+    expect(candidateLines[2]).toBe(`- line 9: ${JSON.stringify(lines[8])}`)
+    expect(candidateLines[3]).toBe(`- line 3: ${JSON.stringify(lines[2])}`)
+    // Includes retry call shape without telling the model which candidate to pick.
+    expect(text).toContain(`Call toggle_done again with { "path": ${JSON.stringify(PATH)}, "line": <exact line string> }`)
+  })
+  it('handles 0 task line candidates and still attaches evidencePaths', async () => {
+    const result = await setup({ api: fakeApi(), notes: { [PATH]: '# Notes\nJust plain prose\n- bullet without checkbox' } }).call(
+      'toggle_done',
+      { line: LINE, path: PATH },
+    )
+    expect(result.isError).toBe(true)
+    expect(errorOf(result)).toEqual({ code: 'INVALID_ARGUMENT', retryable: false })
+    expect(evidenceOf(result)).toEqual([PATH])
+    expect(texts(result)).toContain('0 task lines')
+  })
+  it('omits candidate text when a task line exceeds 600 characters and caps candidate block at 3,000 characters', async () => {
+    const exact600 = `- [ ] ${'a'.repeat(594)}`
+    const over600 = `- [ ] ${'b'.repeat(595)}`
+    expect(exact600.length).toBe(600)
+    expect(over600.length).toBe(601)
+    const noteWithLong = [exact600, over600].join('\n')
+    const longResult = await setup({ api: fakeApi(), notes: { [PATH]: noteWithLong } }).call('toggle_done', {
+      line: '- [ ] target',
+      path: PATH,
+    })
+    expect(errorOf(longResult)).toEqual({ code: 'INVALID_ARGUMENT', retryable: false })
+    expect(evidenceOf(longResult)).toEqual([PATH])
+    const longText = texts(longResult)
+    expect(longText).toContain(`- line 1: ${JSON.stringify(exact600)}`)
+    expect(longText).toContain('- line 2: (601 characters; text omitted because it exceeds 600 characters)')
+    expect(longText).not.toContain('b'.repeat(50))
+
+    // Six 590-char lines: each fits <= 600, but 5 formatted entries exceed 3,000 chars total, so total stays <= 3,000.
+    const sixLines = Array.from({ length: 6 }, (_, i) => `- [ ] ${i} ${'c'.repeat(582)}`)
+    const capResult = await setup({ api: fakeApi(), notes: { [PATH]: sixLines.join('\n') } }).call('toggle_done', {
+      line: '- [ ] 0 ' + 'c'.repeat(581),
+      path: PATH,
+    })
+    expect(evidenceOf(capResult)).toEqual([PATH])
+    const capCandidateLines = texts(capResult)
+      .split('\n')
+      .filter((entry) => entry.startsWith('- line '))
+    expect(capCandidateLines.length).toBeLessThan(5)
+    expect(capCandidateLines.length).toBeGreaterThan(0)
+    expect(capCandidateLines.join('\n').length).toBeLessThanOrEqual(3000)
+  })
+  it('attaches evidencePaths only to results containing note content (never to TASKS_DISABLED or pre-read errors)', async () => {
+    const disabled = await setup({ tasks: { state: 'missing' } }).call('toggle_done', { line: LINE, path: PATH })
+    expect(errorOf(disabled)?.code).toBe('TASKS_DISABLED')
+    expect(evidenceOf(disabled)).toEqual([])
+    expect('dev.agentinterop/evidencePaths' in (disabled._meta ?? {})).toBe(false)
+
+    const notReady = await setup({ tasks: { state: 'not_loaded' } }).call('toggle_done', { line: LINE, path: PATH })
+    expect(errorOf(notReady)?.code).toBe('TASKS_NOT_READY')
+    expect(evidenceOf(notReady)).toEqual([])
+
+    const unavailable = await setup({ tasks: { state: 'api_unavailable', version: '7.0.0', missing: ['apiV1'] } }).call('toggle_done', {
+      line: LINE,
+      path: PATH,
+    })
+    expect(errorOf(unavailable)?.code).toBe('TASKS_API_UNAVAILABLE')
+    expect(evidenceOf(unavailable)).toEqual([])
+
+    const badArg = await setup({ api: fakeApi() }).call('toggle_done', { line: 'not a task', path: PATH })
+    expect(errorOf(badArg)?.code).toBe('INVALID_ARGUMENT')
+    expect(evidenceOf(badArg)).toEqual([])
+
+    const missingNote = await setup({ api: fakeApi() }).call('toggle_done', { line: LINE, path: 'Missing.md' })
+    expect(errorOf(missingNote)?.code).toBe('INVALID_ARGUMENT')
+    expect(evidenceOf(missingNote)).toEqual([])
+
+    const readFailed = await createBridgeRuntime(
+      { ...ports({ api: fakeApi(), notes: { [PATH]: NOTE } }), readNote: async () => { throw new Error('io') } },
+      '0.1.0',
+    ).provider.callTool as (n: string, a: unknown) => Promise<any>
+    const internalErr = await readFailed('toggle_done', { line: LINE, path: PATH })
+    expect(errorOf(internalErr)?.code).toBe('INTERNAL')
+    expect(evidenceOf(internalErr)).toEqual([])
+
+    const candidateErr = await setup({ api: fakeApi() }).call('toggle_done', { line: '- [ ] Not present', path: PATH })
+    expect(errorOf(candidateErr)?.code).toBe('INVALID_ARGUMENT')
+    expect(evidenceOf(candidateErr)).toEqual([PATH])
+
+    const success = await setup({ api: fakeApi() }).call('toggle_done', { line: LINE, path: PATH })
+    expect(success.isError).toBeUndefined()
+    expect(evidenceOf(success)).toEqual([PATH])
+  })
   it('normalizes path separators', () => {
     expect(normalizeNotePath('\\Projects\\Plan.md')).toBe('Projects/Plan.md')
     expect(normalizeNotePath('a//b.md')).toBeUndefined()
@@ -155,30 +280,67 @@ describe('callTool: argument validation (the Tasks API is never called)', () => 
 })
 
 describe('callTool: successful calls', () => {
-  it('single result: returns the API text, says the note was not changed, evidencePaths = [path]', async () => {
+  it('single result: starts with not-changed fact, reports 1-based line number, checkbox transition, and preserves result shape', async () => {
     const api = fakeApi('- [x] Write report 📅 2026-12-01 ✅ 2026-11-26')
     const result = await setup({ api }).call('toggle_done', { line: LINE, path: PATH })
     expect(result.isError).toBeUndefined()
+    expect(result.structuredContent).toBeUndefined()
+    expect(result.content).toHaveLength(1)
+    expect(result.content[0].type).toBe('text')
+    expect(Object.keys(result._meta ?? {})).toEqual(['dev.agentinterop/evidencePaths'])
     expect(api.calls).toEqual([[LINE, PATH]])
     const text = texts(result)
+    expect(text.split('\n')[0]).toBe(`The note "${PATH}" was NOT changed (computation only).`)
+    expect(text).toContain('Original line location: line 3.')
+    expect(text).toContain('Checkbox transition: [ ] → [x].')
+    expect(text).toContain('Tasks returned 1 line.')
     expect(text).toContain(`Original line:\n${LINE}`)
     expect(text).toContain('Returned line (1):\n- [x] Write report 📅 2026-12-01 ✅ 2026-11-26')
-    expect(text).toContain('was NOT changed')
     expect(text).toContain('replace it with the returned line.')
     expect(evidenceOf(result)).toEqual([PATH])
     expect(errorOf(result)).toBeUndefined()
   })
-  it('recurring result: two lines in order, with the leading-space original', async () => {
+  it('multi-line result: neutral line count fact (no recurring assumption), first-line checkbox transition, lines in order', async () => {
     const two = '  - [ ] Pay rent 🔁 every month 📅 2027-01-01\n  - [x] Pay rent 🔁 every month 📅 2026-12-01 ✅ 2026-11-26'
     const api = fakeApi(two)
     const original = `  ${RECURRING}`
     const result = await setup({ api }).call('toggle_done', { line: original, path: PATH })
     expect(api.calls).toEqual([[original, PATH]])
     const text = texts(result)
-    expect(text).toContain('Returned lines (2, the recurring task adds its next occurrence):')
-    expect(text).toContain(two)
+    expect(text.split('\n')[0]).toBe(`The note "${PATH}" was NOT changed (computation only).`)
+    expect(text).toContain('Original line location: line 4.')
+    expect(text).toContain('Checkbox transition (first returned line): [ ] → [ ].')
+    expect(text).toContain('Tasks returned 2 lines.')
+    expect(text).toContain('Returned lines (2):\n' + two)
+    expect(text).not.toContain('recurring task adds its next occurrence')
     expect(text).toContain('in the order shown')
     expect(evidenceOf(result)).toEqual([PATH])
+  })
+  it('reports checkbox transition when unchecking or changing custom status symbols', async () => {
+    const doneLine = '- [x] Done already ✅ 2026-11-01'
+    const unchecked = await setup({ api: fakeApi('- [ ] Done already') }).call('toggle_done', { line: doneLine, path: PATH })
+    expect(texts(unchecked)).toContain('Checkbox transition: [x] → [ ].')
+
+    const customNote = '* [/] In progress'
+    const custom = await setup({ api: fakeApi('* [x] In progress'), notes: { [PATH]: customNote } }).call('toggle_done', {
+      line: customNote,
+      path: PATH,
+    })
+    expect(texts(custom)).toContain('Checkbox transition: [/] → [x].')
+  })
+  it('lists every 1-based line number when the same task line appears two or three times without choosing one', async () => {
+    const twiceNote = ['# Plan', LINE, 'other', 'more', LINE].join('\n')
+    const twice = await setup({ api: fakeApi(), notes: { [PATH]: twiceNote } }).call('toggle_done', { line: LINE, path: PATH })
+    const twiceText = texts(twice)
+    expect(twiceText.split('\n')[0]).toBe(`The note "${PATH}" was NOT changed (computation only).`)
+    expect(twiceText).toContain('the same line appears 2 times (lines 2, 5)')
+    expect(twiceText).not.toMatch(/choose line|pick line|recommend|first occurrence/i)
+
+    const thriceNote = [LINE, 'a', 'b', LINE, 'c', 'd', LINE].join('\n')
+    const thrice = await setup({ api: fakeApi(), notes: { [PATH]: thriceNote } }).call('toggle_done', { line: LINE, path: PATH })
+    const thriceText = texts(thrice)
+    expect(thriceText).toContain('the same line appears 3 times (lines 1, 4, 7)')
+    expect(thriceText).not.toMatch(/choose line|pick line|recommend|first occurrence/i)
   })
   it('an async API result is awaited', async () => {
     const result = await setup({ api: fakeApi(async () => '- [x] A') }).call('toggle_done', { line: LINE, path: PATH })
@@ -199,10 +361,57 @@ describe('callTool: successful calls', () => {
     const { call } = setup({ api, notes: { [PATH]: lines.join('\n') } })
     for (const line of lines) expect((await call('toggle_done', { line, path: PATH })).isError, line).toBeUndefined()
   })
-  it('cuts oversized returned text', async () => {
-    const result = await setup({ api: fakeApi('- [x] ' + 'b'.repeat(9000)) }).call('toggle_done', { line: LINE, path: PATH })
-    expect(texts(result)).toContain('(cut)')
-    expect(texts(result).length).toBeLessThanOrEqual(TOOL_MAX_RESULT_CHARS)
+  it('never cuts a returned line over 4,000 chars when the full result fits within 8,000 chars', async () => {
+    const longReturned = '- [x] ' + 'b'.repeat(4500)
+    const result = await setup({ api: fakeApi(longReturned) }).call('toggle_done', { line: LINE, path: PATH })
+    expect(result.isError).toBeUndefined()
+    const text = texts(result)
+    expect(text).not.toContain('(cut)')
+    expect(text).toContain(longReturned)
+    expect(text.length).toBeLessThanOrEqual(TOOL_MAX_RESULT_CHARS)
+  })
+  it('enforces the exact 8,000 / 8,001 total serialized result boundary without cutting', async () => {
+    const probe = await setup({ api: fakeApi('- [x] X') }).call('toggle_done', { line: LINE, path: PATH })
+    const overhead = texts(probe).length - '- [x] X'.length
+    const exactReturned = '- [x] ' + 'b'.repeat(TOOL_MAX_RESULT_CHARS - overhead - '- [x] '.length)
+    const atLimit = await setup({ api: fakeApi(exactReturned) }).call('toggle_done', { line: LINE, path: PATH })
+    expect(atLimit.isError).toBeUndefined()
+    expect(texts(atLimit).length).toBe(TOOL_MAX_RESULT_CHARS)
+    expect(texts(atLimit)).toContain(exactReturned)
+    expect(texts(atLimit)).not.toContain('(cut)')
+    expect(evidenceOf(atLimit)).toEqual([PATH])
+
+    const overReturned = exactReturned + 'b'
+    const overLimit = await setup({ api: fakeApi(overReturned) }).call('toggle_done', { line: LINE, path: PATH })
+    expect(overLimit.isError).toBe(true)
+    expect(errorOf(overLimit)).toEqual({ code: 'TASKS_FAILED', retryable: false })
+    expect(evidenceOf(overLimit)).toEqual([])
+    const errText = texts(overLimit)
+    expect(errText.startsWith(`Not applied: the note "${PATH}" was NOT changed.`)).toBe(true)
+    expect(errText).toContain(`${TOOL_MAX_RESULT_CHARS + 1} characters`)
+    expect(errText).toContain(`1 line (${overReturned.length} characters)`)
+    expect(errText).toContain('Shorten the task line')
+    expect(errText).not.toContain('(cut)')
+    expect(errText).not.toContain('file edit tool')
+    expect(errText).not.toContain('replace it with')
+  })
+  it('rejects with TASKS_FAILED when individual lines are short but combined result exceeds 8,000 chars', async () => {
+    const shortOriginal = '- [ ] ' + 'o'.repeat(1900)
+    const eachReturned = '- [x] ' + 'r'.repeat(1900)
+    const fourReturned = [eachReturned, eachReturned, eachReturned, eachReturned].join('\n')
+    const result = await setup({ api: fakeApi(fourReturned), notes: { [PATH]: shortOriginal } }).call('toggle_done', {
+      line: shortOriginal,
+      path: PATH,
+    })
+    expect(result.isError).toBe(true)
+    expect(errorOf(result)).toEqual({ code: 'TASKS_FAILED', retryable: false })
+    expect(evidenceOf(result)).toEqual([])
+    const errText = texts(result)
+    expect(errText.startsWith(`Not applied: the note "${PATH}" was NOT changed.`)).toBe(true)
+    expect(errText).toContain(`4 lines (${fourReturned.length} characters)`)
+    expect(errText).toContain('check it off directly in the note')
+    expect(errText).not.toContain('(cut)')
+    expect(errText).not.toContain('replace it with')
   })
   it('reads the Tasks state on every call, not at load', async () => {
     let state: any = { state: 'missing' }

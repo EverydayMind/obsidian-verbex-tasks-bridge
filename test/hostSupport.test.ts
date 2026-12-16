@@ -71,7 +71,45 @@ describe('tasksStatus', () => {
     expect(reads).toBe(2)
     const throwing = tasks({})
     Object.defineProperty(throwing, 'apiV1', { get: () => { throw new Error('x') } })
-    expect(tasksStatus(app({ 'obsidian-tasks-plugin': throwing }))).toEqual({ state: 'missing' })
+    expect(tasksStatus(app({ 'obsidian-tasks-plugin': throwing }))).toEqual({
+      state: 'api_unavailable',
+      version: '8.6.0',
+      missing: ['apiV1'],
+    })
+    const throwingMemberApi = {}
+    Object.defineProperty(throwingMemberApi, 'executeToggleTaskDoneCommand', {
+      get: () => {
+        throw new Error('member boom')
+      },
+    })
+    expect(tasksStatus(app({ 'obsidian-tasks-plugin': tasks({ apiV1: throwingMemberApi }) }))).toEqual({
+      state: 'api_unavailable',
+      version: '8.6.0',
+      missing: ['apiV1.executeToggleTaskDoneCommand'],
+    })
+    const throwingManifest = { apiV1: api }
+    Object.defineProperty(throwingManifest, 'manifest', {
+      get: () => {
+        throw new Error('manifest boom')
+      },
+    })
+    expect(tasksStatus(app({ 'obsidian-tasks-plugin': throwingManifest }))).toEqual({
+      state: 'ready',
+      version: undefined,
+      api,
+    })
+    const throwingPluginsRegistry = {
+      plugins: {
+        enabledPlugins: new Set(['obsidian-tasks-plugin']),
+        get plugins(): never {
+          throw new Error('plugins boom')
+        },
+      },
+    }
+    expect(tasksStatus(throwingPluginsRegistry)).toEqual({
+      state: 'api_unavailable',
+      missing: ['apiV1'],
+    })
     const hostile = { plugins: { get enabledPlugins(): never { throw new Error('x') } } }
     expect(tasksStatus(hostile)).toEqual({ state: 'missing' })
   })

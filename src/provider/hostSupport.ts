@@ -55,21 +55,48 @@ export type TasksStatus =
  * from REQUIRED_API, the same table the availability report uses.
  */
 export function tasksStatus(app: unknown): TasksStatus {
+  let registry: PluginRegistry | undefined
   try {
-    const registry = registryOf(app)
+    registry = registryOf(app)
     if (!registry?.enabledPlugins?.has(TASKS_PLUGIN_ID)) return { state: 'missing' }
-    const plugin = registry.plugins?.[TASKS_PLUGIN_ID] as (Record<string, unknown> & { manifest?: { version?: unknown } }) | undefined
-    const version = typeof plugin?.manifest?.version === 'string' ? plugin.manifest.version : undefined
-    if (!plugin) return { state: 'not_loaded', version }
-    const need = REQUIRED_API.toggle_done
-    const api = plugin[need.object] as Record<string, unknown> | undefined
-    if (!api || typeof api !== 'object') return { state: 'api_unavailable', version, missing: [need.object] }
-    const missing = need.members.filter((member) => typeof api[member] !== 'function').map((member) => `${need.object}.${member}`)
-    if (missing.length) return { state: 'api_unavailable', version, missing }
-    return { state: 'ready', version, api: api as { executeToggleTaskDoneCommand(line: string, path: string): unknown } }
   } catch {
     return { state: 'missing' }
   }
+
+  const need = REQUIRED_API.toggle_done
+  let plugin: (Record<string, unknown> & { manifest?: { version?: unknown } }) | undefined
+  try {
+    plugin = registry.plugins?.[TASKS_PLUGIN_ID] as (Record<string, unknown> & { manifest?: { version?: unknown } }) | undefined
+  } catch {
+    return { state: 'api_unavailable', missing: [need.object] }
+  }
+  if (!plugin) return { state: 'not_loaded', version: undefined }
+
+  let version: string | undefined
+  try {
+    version = typeof plugin.manifest?.version === 'string' ? plugin.manifest.version : undefined
+  } catch {
+    version = undefined
+  }
+
+  let api: Record<string, unknown> | undefined
+  try {
+    api = plugin[need.object] as Record<string, unknown> | undefined
+  } catch {
+    return { state: 'api_unavailable', version, missing: [need.object] }
+  }
+  if (!api || typeof api !== 'object') return { state: 'api_unavailable', version, missing: [need.object] }
+
+  const missing: string[] = []
+  for (const member of need.members) {
+    try {
+      if (typeof api[member] !== 'function') missing.push(`${need.object}.${member}`)
+    } catch {
+      missing.push(`${need.object}.${member}`)
+    }
+  }
+  if (missing.length) return { state: 'api_unavailable', version, missing }
+  return { state: 'ready', version, api: api as { executeToggleTaskDoneCommand(line: string, path: string): unknown } }
 }
 
 export function pickLocale(raw: unknown): 'ko' | 'en' {

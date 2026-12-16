@@ -1,6 +1,6 @@
 import { buildToolAvailability } from './availability'
 import { describeAgentAssets, readAgentAsset } from './agentSkills'
-import { MAX_LINE_CHARS, MAX_PATH_CHARS, buildDescriptor } from './descriptor'
+import { MAX_LINE_CHARS, MAX_PATH_CHARS, TOOL_MAX_RESULT_CHARS, buildDescriptor } from './descriptor'
 import type { TasksStatus } from './hostSupport'
 import {
   InvocationContext,
@@ -41,11 +41,17 @@ export const ERROR_CODES = [
   'TASKS_FAILED',
 ] as const
 
-/** Each original/returned line block is cut at this length in the result text (the input line limit is 2,000). */
-const RESULT_TEXT_CHARS = 4000
+const MAX_CANDIDATES = 5
+const MAX_CANDIDATE_LINE_CHARS = 600
+const MAX_CANDIDATE_TOTAL_CHARS = 3000
+const MAX_EDIT_DISTANCE_CELLS = 2_000_000
 
-function errorResult(code: string, message: string, retryable = false): ToolResult {
-  return { isError: true, content: [{ type: 'text', text: message }], _meta: { [META_ERROR]: { code, retryable } } }
+function errorResult(code: string, message: string, retryable = false, extraMeta?: JsonObject): ToolResult {
+  return {
+    isError: true,
+    content: [{ type: 'text', text: message }],
+    _meta: { ...extraMeta, [META_ERROR]: { code, retryable } },
+  }
 }
 
 const boundedMessage = (error: unknown): string => {
@@ -65,6 +71,8 @@ export function normalizeNotePath(raw: unknown): string | undefined {
 
 /** A Markdown list item with a checkbox (`- [ ]`, `* [x]`, `1. [/]`), optionally inside a blockquote or callout. */
 const TASK_LINE = /^(?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+\[[^\]\r\n]\](?:\s|$)/
+const TASK_CHECKBOX = /^(?:\s*>)*\s*(?:[-*+]|\d+[.)])\s+(\[[^\]\r\n]\])(?:\s|$)/
+const checkboxOf = (text: string): string | undefined => TASK_CHECKBOX.exec(text)?.[1]
 
 function closedArgs(args: unknown): JsonObject | string {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return 'Arguments must be an object.'
@@ -74,7 +82,132 @@ function closedArgs(args: unknown): JsonObject | string {
   return record
 }
 
-const cut = (text: string): string => (text.length > RESULT_TEXT_CHARS ? `${text.slice(0, RESULT_TEXT_CHARS)}... (cut)` : text)
+const normalizeSpaces = (value: string): string => value.trim().replace(/\s+/g, ' ')
+
+function levenshteinArrays(a: string[], b: string[]): number {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a]
+  const m = short.length
+  const n = long.length
+  let prev = new Int32Array(m + 1)
+  let curr = new Int32Array(m + 1)
+  for (let i = 0; i <= m; i++) prev[i] = i
+  for (let j = 1; j <= n; j++) {
+    curr[0] = j
+    const bj = long[j - 1]
+    for (let i = 1; i <= m; i++) {
+      const cost = short[i - 1] === bj ? 0 : 1
+      const del = prev[i] + 1
+      const ins = curr[i - 1] + 1
+      const sub = prev[i - 1] + cost
+      curr[i] = del < ins ? (del < sub ? del : sub) : ins < sub ? ins : sub
+    }
+    const swap = prev
+    prev = curr
+    curr = swap
+  }
+  return prev[m]
+}
+
+function editDistance(a: string, b: string): number {
+  if (a === b) return 0
+  const aChars = Array.from(a)
+  const bChars = Array.from(b)
+  let start = 0
+  let aEnd = aChars.length
+  let bEnd = bChars.length
+  while (start < aEnd && start < bEnd && aChars[start] === bChars[start]) start++
+  while (aEnd > start && bEnd > start && aChars[aEnd - 1] === bChars[bEnd - 1]) {
+    aEnd--
+    bEnd--
+  }
+  const m = aEnd - start
+  const n = bEnd - start
+  if (m === 0) return n
+  if (n === 0) return m
+  if (m * n > MAX_EDIT_DISTANCE_CELLS) {
+    const cap = Math.max(1, Math.floor(MAX_EDIT_DISTANCE_CELLS / Math.max(1, Math.min(m, n))))
+    const shortA = aChars.slice(start, start + Math.min(m, cap))
+    const shortB = bChars.slice(start, start + Math.min(n, cap))
+    const tailDiff = Math.abs(m - shortA.length - (n - shortB.length))
+    return levenshteinArrays(shortA, shortB) + tailDiff
+  }
+  return levenshteinArrays(aChars.slice(start, aEnd), bChars.slice(start, bEnd))
+}
+
+function missingLineMessage(path: string, line: string, noteLines: string[]): string {
+  const targetNorm = normalizeSpaces(line)
+  const taskLines: Array<{ lineNumber: number; text: string; sameNormalized: boolean; distance: number }> = []
+  for (let i = 0; i < noteLines.length; i++) {
+    const text = noteLines[i]
+    const trimmed = text.replace(/\s+$/, '')
+    if (!TASK_LINE.test(trimmed)) continue
+    taskLines.push({
+      lineNumber: i + 1,
+      text,
+      sameNormalized: normalizeSpaces(trimmed) === targetNorm,
+      distance: editDistance(line, trimmed),
+    })
+  }
+  if (taskLines.length === 0) {
+    return (
+      `This line is not in the note "${path}" (the note contains 0 task lines). ` +
+      `Read the note and copy the line exactly (including leading spaces and every character), or check the path.`
+    )
+  }
+  taskLines.sort((a, b) => {
+    if (a.sameNormalized !== b.sameNormalized) return a.sameNormalized ? -1 : 1
+    if (a.distance !== b.distance) return a.distance - b.distance
+    return a.lineNumber - b.lineNumber
+  })
+  const formatted: string[] = []
+  let totalChars = 0
+  for (const candidate of taskLines.slice(0, MAX_CANDIDATES)) {
+    const omitted = `- line ${candidate.lineNumber}: (${candidate.text.length} characters; text omitted because it exceeds ${MAX_CANDIDATE_LINE_CHARS} characters)`
+    let entry =
+      candidate.text.length > MAX_CANDIDATE_LINE_CHARS
+        ? omitted
+        : `- line ${candidate.lineNumber}: ${JSON.stringify(candidate.text)}`
+    let added = (formatted.length > 0 ? 1 : 0) + entry.length
+    if (totalChars + added > MAX_CANDIDATE_TOTAL_CHARS) {
+      if (formatted.length === 0) {
+        entry = `- line ${candidate.lineNumber}: (${candidate.text.length} characters; text omitted to stay within the ${MAX_CANDIDATE_TOTAL_CHARS}-character candidate limit)`
+        added = entry.length
+        if (added <= MAX_CANDIDATE_TOTAL_CHARS) {
+          formatted.push(entry)
+          totalChars += added
+        }
+      }
+      break
+    }
+    formatted.push(entry)
+    totalChars += added
+  }
+  return [
+    `This line is not in the note "${path}".`,
+    `Closest task lines in "${path}" (showing ${formatted.length} of ${taskLines.length} task ${taskLines.length === 1 ? 'line' : 'lines'}; JSON strings preserve leading spaces):`,
+    ...formatted,
+    `Call toggle_done again with { "path": ${JSON.stringify(path)}, "line": <exact line string> }, or read the note and copy the line exactly (including leading spaces and every character).`,
+  ].join('\n')
+}
+
+function statusError(status: TasksStatus): ToolResult | undefined {
+  if (status.state === 'missing')
+    return errorResult('TASKS_DISABLED', 'Tasks is not enabled; turn it on in Settings → Community plugins.')
+  if (status.state === 'not_loaded')
+    return errorResult('TASKS_NOT_READY', 'The Tasks plugin has not finished loading yet. Try again in a few seconds.', true)
+  if (status.state === 'api_unavailable')
+    return errorResult(
+      'TASKS_API_UNAVAILABLE',
+      `The installed Tasks plugin${status.version ? ` (version ${status.version})` : ''} does not offer ${status.missing.join(', ') || 'apiV1.executeToggleTaskDoneCommand'}. Update the Tasks plugin.`,
+    )
+  return undefined
+}
+
+function serializedResultChars(result: ToolResult & { structuredContent?: JsonObject }): number {
+  const parts = result.content.map((part) => part.text)
+  if (result.structuredContent !== undefined) parts.push(JSON.stringify(result.structuredContent))
+  return parts.join('\n').length
+}
 
 async function toolToggleDone(ports: BridgePorts, args: unknown): Promise<ToolResult> {
   const record = closedArgs(args)
@@ -99,16 +232,9 @@ async function toolToggleDone(ports: BridgePorts, args: unknown): Promise<ToolRe
     return errorResult('INVALID_ARGUMENT', `path "${path}" is not an existing Markdown note in the vault.`)
 
   // The Tasks plugin must be on. The tool list never depends on this, so approvals do not change when it toggles.
-  const status = ports.tasks()
-  if (status.state === 'missing')
-    return errorResult('TASKS_DISABLED', 'Tasks is not enabled; turn it on in Settings → Community plugins.')
-  if (status.state === 'not_loaded')
-    return errorResult('TASKS_NOT_READY', 'The Tasks plugin has not finished loading yet. Try again in a few seconds.', true)
-  if (status.state === 'api_unavailable')
-    return errorResult(
-      'TASKS_API_UNAVAILABLE',
-      `The installed Tasks plugin${status.version ? ` (version ${status.version})` : ''} does not offer ${status.missing.join(', ') || 'apiV1.executeToggleTaskDoneCommand'}. Update the Tasks plugin.`,
-    )
+  const initialStatus = ports.tasks()
+  const initialErr = statusError(initialStatus)
+  if (initialErr) return initialErr
 
   let markdown: string
   try {
@@ -116,34 +242,74 @@ async function toolToggleDone(ports: BridgePorts, args: unknown): Promise<ToolRe
   } catch (error) {
     return errorResult('INTERNAL', `Could not read "${path}": ${boundedMessage(error)}`)
   }
-  const present = markdown
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .some((candidate) => candidate.replace(/\s+$/, '') === line)
-  if (!present)
-    return errorResult(
-      'INVALID_ARGUMENT',
-      `This line is not in the note "${path}"; read the note and copy the line exactly (including leading spaces and every character).`,
-    )
+  const noteLines = markdown.replace(/\r\n?/g, '\n').split('\n')
+  const matchedLineNumbers: number[] = []
+  for (let i = 0; i < noteLines.length; i++) {
+    if (noteLines[i].replace(/\s+$/, '') === line) matchedLineNumbers.push(i + 1)
+  }
+  if (matchedLineNumbers.length === 0) {
+    return errorResult('INVALID_ARGUMENT', missingLineMessage(path, line, noteLines), false, { [META_EVIDENCE_PATHS]: [path] })
+  }
+
+  // Re-check after awaiting readNote in case Tasks was disabled or changed state mid-call.
+  const currentStatus = ports.tasks()
+  const currentErr = statusError(currentStatus)
+  if (currentErr) return currentErr
+  if (currentStatus.state !== 'ready') return errorResult('INTERNAL', 'Unexpected Tasks plugin state.')
 
   let output: unknown
   try {
-    output = await Promise.resolve(status.api.executeToggleTaskDoneCommand(line, path))
+    output = await Promise.resolve(currentStatus.api.executeToggleTaskDoneCommand(line, path))
   } catch (error) {
+    const afterErr = statusError(ports.tasks())
+    if (afterErr) return afterErr
     return errorResult('TASKS_FAILED', `The Tasks plugin could not check off this line: ${boundedMessage(error)}`)
   }
-  if (typeof output !== 'string' || !output.trim())
+  if (typeof output !== 'string' || !output.trim()) {
+    const afterErr = statusError(ports.tasks())
+    if (afterErr) return afterErr
     return errorResult('TASKS_FAILED', 'The Tasks plugin returned no text for this line.')
+  }
 
   const returned = output.replace(/\r\n?/g, '\n').replace(/\n+$/, '')
-  const count = returned.split('\n').length
+  const returnedLines = returned.split('\n')
+  const count = returnedLines.length
+  const fromBox = checkboxOf(line) ?? '(none)'
+  const toBox = checkboxOf(returnedLines[0]) ?? '(none)'
+  const locationLine =
+    matchedLineNumbers.length === 1
+      ? `Original line location: line ${matchedLineNumbers[0]}.`
+      : `Original line location: the same line appears ${matchedLineNumbers.length} times (lines ${matchedLineNumbers.join(', ')}).`
+  const transitionLine =
+    count === 1
+      ? `Checkbox transition: ${fromBox} → ${toBox}.`
+      : `Checkbox transition (first returned line): ${fromBox} → ${toBox}.`
+  const countLine = `Tasks returned ${count} ${count === 1 ? 'line' : 'lines'}.`
+  const targetPhrase =
+    matchedLineNumbers.length === 1 ? 'exactly the original line' : 'the intended occurrence of the original line'
   const text = [
-    `Original line:\n${cut(line)}`,
-    `Returned line${count === 1 ? '' : 's'} (${count}${count === 1 ? '' : ', the recurring task adds its next occurrence'}):\n${cut(returned)}`,
-    `The note "${path}" was NOT changed. To apply this, edit exactly the original line in "${path}" with the host's file edit tool so it goes through approval; ` +
+    [
+      `The note "${path}" was NOT changed (computation only).`,
+      locationLine,
+      transitionLine,
+      countLine,
+    ].join('\n'),
+    `Original line:\n${line}`,
+    `Returned line${count === 1 ? '' : 's'} (${count}):\n${returned}`,
+    `To apply this, edit ${targetPhrase} in "${path}" with the host's file edit tool so it goes through approval; ` +
       `${count === 1 ? 'replace it with the returned line.' : 'replace it with the returned lines in the order shown.'}`,
   ].join('\n\n')
-  return { content: [{ type: 'text', text }], _meta: { [META_EVIDENCE_PATHS]: [path] } }
+  const result: ToolResult = { content: [{ type: 'text', text }], _meta: { [META_EVIDENCE_PATHS]: [path] } }
+  const totalChars = serializedResultChars(result)
+  if (totalChars > TOOL_MAX_RESULT_CHARS) {
+    return errorResult(
+      'TASKS_FAILED',
+      `Not applied: the note "${path}" was NOT changed. The formatted result is ${totalChars} characters (limit ${TOOL_MAX_RESULT_CHARS}); ` +
+        `Tasks returned ${count} ${count === 1 ? 'line' : 'lines'} (${returned.length} characters), so the full replacement text cannot be returned without cutting it. ` +
+        `Shorten the task line in "${path}" or check it off directly in the note.`,
+    )
+  }
+  return result
 }
 
 const HOST_MEMBERS = ['describeAssets', 'readAsset', 'toolAvailability']
