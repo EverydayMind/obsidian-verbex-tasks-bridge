@@ -217,19 +217,30 @@ async function toolToggleDone(ports: BridgePorts, args: unknown): Promise<ToolRe
   if (record.line.length > MAX_LINE_CHARS)
     return errorResult('INVALID_ARGUMENT', `line is ${record.line.length} characters; the limit is ${MAX_LINE_CHARS}.`)
   const trimmedEnd = record.line.replace(/[\r\n]+$/, '')
+  const problems: string[] = []
   if (/[\r\n]/.test(trimmedEnd))
-    return errorResult('INVALID_ARGUMENT', 'line must be exactly one task line without a line break. Pass one task per call.')
+    problems.push('line must be exactly one task line without a line break. Pass one task per call.')
   const line = trimmedEnd.replace(/\s+$/, '')
-  if (!TASK_LINE.test(line))
-    return errorResult(
-      'INVALID_ARGUMENT',
+  if (!TASK_LINE.test(line) && !/[\r\n]/.test(trimmedEnd))
+    problems.push(
       'line is not a task line. It must be a Markdown list item with a checkbox, for example "- [ ] Pay rent" or "- [x] Pay rent".',
     )
   const path = normalizeNotePath(record.path)
-  if (!path)
-    return errorResult('INVALID_ARGUMENT', 'path must be the vault path of a Markdown (.md) note, for example "Projects/Plan.md".')
-  if (!ports.noteExists(path))
-    return errorResult('INVALID_ARGUMENT', `path "${path}" is not an existing Markdown note in the vault.`)
+  let candidate: string | undefined
+  if (!path) {
+    problems.push('path must be the vault path of a Markdown (.md) note, for example "Projects/Plan.md".')
+    if (typeof record.path === 'string' && !/\.md$/i.test(record.path.trim())) {
+      const completed = normalizeNotePath(`${record.path.trim()}.md`)
+      if (completed && !completed.split('/').some((part) => part.startsWith('.')) && ports.noteExists(completed)) {
+        candidate = completed
+        problems.push(`An existing note has the completed path. Call toggle_done with "path": ${JSON.stringify(completed)} and an exact task line in "line".`)
+      }
+    }
+  } else if (!ports.noteExists(path)) {
+    problems.push(`path "${path}" is not an existing Markdown note in the vault.`)
+  }
+  if (problems.length) return errorResult('INVALID_ARGUMENT', problems.join('\n'), false, candidate ? { [META_EVIDENCE_PATHS]: [candidate] } : undefined)
+  if (!path) return errorResult('INVALID_ARGUMENT', 'path must be the vault path of a Markdown (.md) note, for example "Projects/Plan.md".')
 
   // The Tasks plugin must be on. The tool list never depends on this, so approvals do not change when it toggles.
   const initialStatus = ports.tasks()

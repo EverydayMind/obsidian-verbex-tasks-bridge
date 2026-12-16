@@ -111,6 +111,43 @@ describe('callTool: setup errors', () => {
 })
 
 describe('callTool: argument validation (the Tasks API is never called)', () => {
+  it('collects domain errors and reports only an existing exact visible completion without reading or calling Tasks', async () => {
+    const api = fakeApi()
+    const reads: string[] = []
+    const notes = { [PATH]: NOTE, '.hidden/Plan.md': NOTE }
+    const runtime = createBridgeRuntime({ ...ports({ api, notes }), readNote: async (path) => { reads.push(path); return notes[PATH] } }, '0.1.0')
+    const call = runtime.provider.callTool as (name: string, args: unknown) => Promise<any>
+    const result = await call('toggle_done', { path: 'Projects/Plan', line: 'plain text' })
+    expect(errorOf(result)).toEqual({ code: 'INVALID_ARGUMENT', retryable: false })
+    expect(texts(result)).toContain('line is not a task line')
+    expect(texts(result)).toContain('path must be the vault path')
+    expect(texts(result)).toContain('"path": "Projects/Plan.md"')
+    expect(evidenceOf(result)).toEqual([PATH])
+    for (const path of ['Missing', '.hidden/Plan', '../Plan', 'Projects/Plan.txt']) {
+      const rejected = await call('toggle_done', { path, line: 'plain text' })
+      expect(texts(rejected)).toContain('line is not a task line')
+      expect(texts(rejected)).toContain('path must be the vault path')
+      expect(texts(rejected)).not.toContain('completed path')
+      expect(evidenceOf(rejected)).toEqual([])
+    }
+    const missing = await call('toggle_done', { path: 'Missing.md', line: `${LINE}\nsecond` })
+    expect(texts(missing)).toContain('one task line')
+    expect(texts(missing)).toContain('not an existing Markdown note')
+    expect(reads).toEqual([])
+    expect(api.calls).toEqual([])
+    const success = await call('toggle_done', { path: PATH, line: LINE })
+    expect(success.isError).toBeUndefined()
+    expect(texts(success)).toContain(`Original line:\n${LINE}`)
+    expect(evidenceOf(success)).toEqual([PATH])
+    expect(api.calls).toEqual([[LINE, PATH]])
+  })
+  it('keeps the longest candidate error within the old host result budget', async () => {
+    const path = `${'"'.repeat(508)}.md`
+    const result = await setup({ api: fakeApi(), notes: { [path]: NOTE } }).call('toggle_done', { path: path.slice(0, -3), line: 'plain text' })
+    expect(evidenceOf(result)).toEqual([path])
+    expect(texts(result).length).toBeLessThanOrEqual(1400)
+    expect((texts(result) + (result.structuredContent === undefined ? '' : `\n${JSON.stringify(result.structuredContent)}`)).length).toBeLessThanOrEqual(TOOL_MAX_RESULT_CHARS)
+  })
   const bad = async (args: unknown, pattern: RegExp, notes?: Record<string, string>) => {
     const api = fakeApi()
     const result = await setup({ api, ...(notes ? { notes } : {}) }).call('toggle_done', args)
