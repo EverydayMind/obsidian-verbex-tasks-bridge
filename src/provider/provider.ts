@@ -286,15 +286,15 @@ async function toolToggleDone(ports: BridgePorts, args: unknown): Promise<ToolRe
   const returnedLines = returned.split('\n')
   const count = returnedLines.length
   const fromBox = checkboxOf(line) ?? '(none)'
-  const toBox = checkboxOf(returnedLines[0]) ?? '(none)'
+  const toBoxes = returnedLines.map((returnedLine) => checkboxOf(returnedLine) ?? '(none)')
   const locationLine =
     matchedLineNumbers.length === 1
       ? `Original line location: line ${matchedLineNumbers[0]}.`
       : `Original line location: the same line appears ${matchedLineNumbers.length} times (lines ${matchedLineNumbers.join(', ')}).`
   const transitionLine =
     count === 1
-      ? `Checkbox transition: ${fromBox} → ${toBox}.`
-      : `Checkbox transition (first returned line): ${fromBox} → ${toBox}.`
+      ? `Checkbox transition: ${fromBox} → ${toBoxes[0]}.`
+      : `Checkboxes: original line ${fromBox}; returned lines in order: ${toBoxes.map((box, i) => `${i + 1}) ${box}`).join(', ')}.`
   const countLine = `Tasks returned ${count} ${count === 1 ? 'line' : 'lines'}.`
   const targetPhrase =
     matchedLineNumbers.length === 1 ? 'exactly the original line' : 'the intended occurrence of the original line'

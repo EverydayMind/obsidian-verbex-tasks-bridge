@@ -337,7 +337,7 @@ describe('callTool: successful calls', () => {
     expect(evidenceOf(result)).toEqual([PATH])
     expect(errorOf(result)).toBeUndefined()
   })
-  it('multi-line result: neutral line count fact (no recurring assumption), first-line checkbox transition, lines in order', async () => {
+  it('multi-line result: neutral line count fact (no recurring assumption), checkbox of every returned line, lines in order', async () => {
     const two = '  - [ ] Pay rent 🔁 every month 📅 2027-01-01\n  - [x] Pay rent 🔁 every month 📅 2026-12-01 ✅ 2026-11-26'
     const api = fakeApi(two)
     const original = `  ${RECURRING}`
@@ -346,7 +346,8 @@ describe('callTool: successful calls', () => {
     const text = texts(result)
     expect(text.split('\n')[0]).toBe(`The note "${PATH}" was NOT changed (computation only).`)
     expect(text).toContain('Original line location: line 4.')
-    expect(text).toContain('Checkbox transition (first returned line): [ ] → [ ].')
+    expect(text).toContain('Checkboxes: original line [ ]; returned lines in order: 1) [ ], 2) [x].')
+    expect(text).not.toContain('Checkbox transition')
     expect(text).toContain('Tasks returned 2 lines.')
     expect(text).toContain('Returned lines (2):\n' + two)
     expect(text).not.toContain('recurring task adds its next occurrence')
