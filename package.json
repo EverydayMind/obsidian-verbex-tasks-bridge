@@ -1,6 +1,6 @@
 {
   "name": "verbex-tasks-bridge",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Tasks check-off (including recurrence) provider for the Verbex AI agent (agentinterop v1)",
   "private": true,
   "type": "module",
