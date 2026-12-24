@@ -46,7 +46,7 @@ describe('generated agent assets', () => {
   it('point at this plugin and drop the retired Verbex-internal syntax', () => {
     for (const skill of generated.assets.skills) {
       const fm = skill.frontmatter as Record<string, unknown>
-      expect(fm['preferred-tools']).toEqual(['plg__verbex-tasks-bridge__toggle_done'])
+      expect(fm['preferred-tools']).toEqual(['plg__verbex-tasks-bridge__toggle_done', 'plg__verbex-tasks-bridge__check_note_queries'])
       expect(fm['required-plugins']).toEqual(['verbex-tasks-bridge', 'obsidian-tasks-plugin'])
       expect(fm.tools).toBeUndefined()
       if (skill.locale === 'en') expect(JSON.stringify(fm)).not.toMatch(/[ㄱ-힣]/)

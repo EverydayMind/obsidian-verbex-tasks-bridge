@@ -11,11 +11,12 @@ It is a small provider for the agentinterop protocol (v1). It has no commands, n
 
 ## What it adds to Verbex
 
-One tool (approved once in Verbex like any plugin tool):
+Two tools (approved once in Verbex like any plugin tool):
 
 | Tool | What it does |
 | --- | --- |
 | `toggle_done` | Takes one task line (`line`, up to 2,000 characters) and the vault path of the Markdown note that contains it (`path`). Returns the original line and the line(s) the Tasks plugin produces when the task is checked off. A recurring task returns two lines. |
+| `check_note_queries` | Takes the vault path of one saved Markdown note (`path`) and runs its `tasks` code blocks through the Tasks plugin. For each block it returns the error a reader of the note would see, or how many tasks the block finds in how many notes. It does not list the tasks. Hidden when the installed Tasks plugin has no `apiV1.queryTasks`. |
 
 Details:
 

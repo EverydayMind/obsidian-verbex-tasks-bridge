@@ -15,6 +15,11 @@ export function unavailableReason(tool: ToolName, status: TasksStatus, locale: L
   const ko = locale === 'ko'
   switch (status.state) {
     case 'ready':
+      if (tool === 'check_note_queries') {
+        try {
+          if (typeof status.api.queryTasks !== 'function') return ko ? '이 Tasks 판에는 쿼리 API가 없습니다' : 'This Tasks version has no query API (apiV1.queryTasks)'
+        } catch { return ko ? '이 Tasks 판에는 쿼리 API가 없습니다' : 'This Tasks version has no query API (apiV1.queryTasks)' }
+      }
       return undefined
     case 'missing':
       return ko ? 'Tasks가 꺼져 있습니다' : 'Tasks is turned off'

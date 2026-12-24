@@ -21,7 +21,7 @@ const DESCRIPTION =
   'It does not change any file: apply the returned text with an edit of exactly that line through the host approval. ' +
   'It does not list or query tasks; to list tasks use a Dataview TASK query (Verbex Dataview Bridge, when available) or read the note.'
 
-export function buildTools(hostAdvertises: boolean): JsonObject[] {
+export function buildTools(hostAdvertises: boolean, savedNoteHintSupported = false): JsonObject[] {
   return [
     {
       name: 'toggle_done',
@@ -49,11 +49,23 @@ export function buildTools(hostAdvertises: boolean): JsonObject[] {
         ...(hostAdvertises ? { [META_CODE_BLOCK_LANGUAGES]: [...CODE_BLOCK_LANGUAGES] } : {}),
       },
     },
+    {
+      name: 'check_note_queries',
+      description: 'Runs the tasks code blocks of one saved Markdown note through the Tasks plugin and returns the error a person would see in the note, or how many tasks it finds in how many notes for each block. Read-only. It does not list the tasks.',
+      inputSchema: { type: 'object', additionalProperties: false, properties: { path: { type: 'string', minLength: 1, maxLength: MAX_PATH_CHARS } }, required: ['path'] },
+      _meta: {
+        [META_EFFECT]: 'read', [META_GROUP]: 'core',
+        [META_KEYWORDS]: ['tasks', 'tasks 쿼리', '할 일 쿼리', 'tasks query', 'task query'],
+        [META_MAX_RESULT_CHARS]: TOOL_MAX_RESULT_CHARS,
+        ...(hostAdvertises ? { [META_CODE_BLOCK_LANGUAGES]: ['tasks'] } : {}),
+        ...(hostAdvertises && savedNoteHintSupported ? { 'dev.agentinterop/savedNoteTriggers': ['```tasks'] } : {}),
+      },
+    },
   ]
 }
 
 /** describe(): with no host advertisement the provider is present but offers no tools and no new _meta keys. */
-export function buildDescriptor(version: string, hostAdvertises: boolean): JsonObject {
+export function buildDescriptor(version: string, hostAdvertises: boolean, savedNoteHintSupported = false): JsonObject {
   return {
     provider: {
       id: PLUGIN_ID,
@@ -61,6 +73,6 @@ export function buildDescriptor(version: string, hostAdvertises: boolean): JsonO
       version,
       description: 'Computes Tasks check-off results (including recurrence) for the Verbex AI agent; writes nothing.',
     },
-    tools: hostAdvertises ? buildTools(true) : [],
+    tools: hostAdvertises ? buildTools(true, savedNoteHintSupported) : [],
   }
 }

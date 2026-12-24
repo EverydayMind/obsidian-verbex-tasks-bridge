@@ -5,6 +5,7 @@ trigger_keywords: [tasks, 태스크, 할일, 할 일 목록, 체크박스, 반�
 applies_to: [markdown]
 preferred-tools:
   - plg__verbex-tasks-bridge__toggle_done
+  - plg__verbex-tasks-bridge__check_note_queries
 required-plugins: [verbex-tasks-bridge, obsidian-tasks-plugin]
 ---
 
@@ -163,6 +164,8 @@ group by tags
 group by recurrence
 ```
 
+`owner` 또는 담당자 그룹은 없다. `group by function`은 JavaScript이며 기본적으로 꺼져 있다. Dataview가 켜져 있으면 태스크 텍스트에 링크된 사람별로 묶을 때 Dataview `TASK … WHERE !completed GROUP BY outlinks[0]` 블록을 사용한다.
+
 ## 표시 설정
 
 ```
@@ -260,6 +263,8 @@ group by path
 </verbex_block>
 
 ## 실제 실행과 결과
+
+`tasks` 코드 블록이 있는 노트를 저장한 뒤 `check_note_queries`를 사용할 수 있으면 검사하고 보고된 줄을 수정한다.
 
 `plg__verbex-tasks-bridge__toggle_done`이 현재 요청 정의에 실제 노출된 경우에만 사용한다. 설치·승인·Tasks 플러그인 활성·도구 선택을 구분한다. 이 도구가 돌려주는 일반/반복 작업 완료 결과는 계산일 뿐 파일 수정 완료가 아니다(노트는 바뀌지 않는다). 반환된 줄을 원문과 대조한 뒤 호스트의 파일 편집 도구로 원래 줄 정확히 그 한 줄만 바꾸는 편집을 제출해 사용자 승인(Diff)을 거쳐 반영하며, 반복 작업이면 돌려받은 두 줄(완료된 줄과 다음 발생분)을 모두 확인한다. 도구가 없거나 오류(`TASKS_DISABLED` 등)를 돌려주면 직접 완료했다고 하지 않는다. `line`은 노트에 있는 줄을 그대로 복사해 넣는다.
 

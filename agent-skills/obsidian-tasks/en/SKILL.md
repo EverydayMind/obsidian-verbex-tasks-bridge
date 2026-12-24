@@ -5,6 +5,7 @@ trigger_keywords: [tasks, to-do, todo, to-do list, checkbox, recurring schedule,
 applies_to: [markdown]
 preferred-tools:
   - plg__verbex-tasks-bridge__toggle_done
+  - plg__verbex-tasks-bridge__check_note_queries
 required-plugins: [verbex-tasks-bridge, obsidian-tasks-plugin]
 ---
 
@@ -163,6 +164,8 @@ group by tags
 group by recurrence
 ```
 
+There is no `owner` group. `group by function` uses JavaScript, which is off by default. When Dataview is on, use a Dataview `TASK … WHERE !completed GROUP BY outlinks[0]` block to group by a person linked in task text.
+
 ## Display settings
 
 ```
@@ -260,6 +263,8 @@ group by path
 </verbex_block>
 
 ## Actual execution and results
+
+After saving a note with a `tasks` code block, check it with `check_note_queries` when available and correct the reported line.
 
 Use `plg__verbex-tasks-bridge__toggle_done` only when it is actually exposed in the current request's definitions. Distinguish between installation, approval, the Tasks plugin being enabled, and tool selection. The result this tool returns for a normal or recurring task is only a computation, not a completed file edit (the note is not changed). Compare the returned line(s) with the source text, then apply them with the host's file edit tool by submitting an edit that replaces exactly that one original line, so it goes through the user's Diff approval; for a recurring task, check both returned lines (the completed line and the next occurrence). When the tool is absent or returns an error (for example `TASKS_DISABLED`), do not say you completed the task yourself. Pass `line` copied exactly from the note.
 

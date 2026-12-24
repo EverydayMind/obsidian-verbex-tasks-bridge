@@ -26,11 +26,12 @@ export type JsonObject = { [key: string]: Json }
 export type ToolResult = {
   content: Array<{ type: 'text'; text: string }>
   isError?: boolean
+  structuredContent?: JsonObject
   _meta?: JsonObject
 }
 
 /** The part of the host invocation context this provider reads. */
 export type InvocationContext = { signal?: AbortSignal }
 
-export const TOOL_NAMES = ['toggle_done'] as const
+export const TOOL_NAMES = ['toggle_done', 'check_note_queries'] as const
 export type ToolName = (typeof TOOL_NAMES)[number]

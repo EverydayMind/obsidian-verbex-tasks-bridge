@@ -28,7 +28,7 @@ describe('describe()', () => {
   })
   it('with it: one pure tool with the agreed _meta', async () => {
     const descriptor = await setup().describe()
-    expect(descriptor.tools.map((tool: any) => tool.name)).toEqual(['toggle_done'])
+    expect(descriptor.tools.map((tool: any) => tool.name)).toEqual(['toggle_done', 'check_note_queries'])
     const tool = descriptor.tools[0]
     expect(tool._meta).toEqual({
       'dev.agentinterop/effect': 'pure',
@@ -63,7 +63,7 @@ describe('describe()', () => {
     expect((await d()).tools).toEqual([])
     expect(Object.keys(runtime.provider)).not.toContain('describeAssets')
     host = true
-    expect((await d()).tools).toHaveLength(1)
+    expect((await d()).tools).toHaveLength(2)
     expect(Object.getOwnPropertyDescriptor(runtime.provider, 'describeAssets')).toMatchObject({ enumerable: true })
     expect('value' in Object.getOwnPropertyDescriptor(runtime.provider, 'readAsset')!).toBe(true)
     host = false

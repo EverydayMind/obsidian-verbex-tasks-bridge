@@ -18,7 +18,7 @@ function wired(app: unknown, locale: 'ko' | 'en' = 'ko', host = true) {
     { hostSupported: () => host, tasks: () => tasksStatus(app), locale: () => locale, noteExists: () => true, readNote: async () => LINE },
     '0.1.0',
   )
-  const report = () => (runtime.provider.toolAvailability as () => any)()
+  const report = () => { const result = (runtime.provider.toolAvailability as () => any)(); return { ...result, unavailable: result.unavailable.filter((item: { name: string }) => item.name === 'toggle_done') } }
   const call = () => (runtime.provider.callTool as (n: string, a: unknown) => Promise<any>)('toggle_done', { line: LINE, path: PATH })
   const describe = () => (runtime.provider.describe as () => Promise<any>)()
   return { runtime, report, call, describe }

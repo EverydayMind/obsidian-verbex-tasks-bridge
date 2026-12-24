@@ -14,6 +14,8 @@ import {
 export type BridgePorts = {
   /** True while a host advertising host-capabilities-v1 is loaded. Read on every call. */
   hostSupported(): boolean
+  savedNoteHintSupported?(): boolean
+  dataviewEnabled?(): boolean
   tasks(): TasksStatus
   /** Obsidian UI language, for the people-facing reasons of toolAvailability(). */
   locale(): 'ko' | 'en'
@@ -323,6 +325,101 @@ async function toolToggleDone(ports: BridgePorts, args: unknown): Promise<ToolRe
   return result
 }
 
+const GROUP_NAMES = 'backlink, cancelled, created, done, due, filename, folder, happens, heading, id, path, priority, recurrence, recurring, root, scheduled, start, status, status.name, status.type, tags, urgency'
+
+function scanTasksBlocks(markdown: string): { blocks: Array<{ line: number; query: string }>; omitted: number } {
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n')
+  const blocks: Array<{ line: number; query: string }> = []
+  let omitted = 0
+  let i = 0
+  if (lines[0]?.trimEnd() === '---') {
+    const end = lines.findIndex((line, n) => n > 0 && ['---', '...'].includes(line.trimEnd()))
+    if (end >= 0) i = end + 1
+  }
+  while (i < lines.length) {
+    const open = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(lines[i])
+    if (!open || (open[2][0] === '`' && open[3].includes('`'))) { i++; continue }
+    const fence = open[2]
+    let end = i + 1
+    while (end < lines.length) {
+      const close = lines[end].replace(/^ {0,3}/, '').trimEnd()
+      if (close.length >= fence.length && [...close].every((c) => c === fence[0])) break
+      end++
+    }
+    if (end === lines.length) break
+    if (open[3].trim().split(/\s+/)[0].toLowerCase() === 'tasks') {
+      if (blocks.length < 20) blocks.push({ line: i + 1, query: lines.slice(i + 1, end).join('\n') })
+      else omitted++
+    }
+    i = end + 1
+  }
+  return { blocks, omitted }
+}
+
+/** The first lines of what Tasks shows in the note. They quote the query itself, which is the line to correct. */
+function queryErrorText(error: unknown, limit: number): string {
+  const message = error instanceof Error ? error.message : 'Tasks query failed.'
+  return message.replace(/\r\n?/g, '\n').split('\n').filter((line) => line.trim()).slice(0, 2).join('\n').slice(0, limit)
+}
+
+async function toolCheckNoteQueries(ports: BridgePorts, args: unknown): Promise<ToolResult> {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return errorResult('INVALID_ARGUMENT', 'Arguments must be an object.')
+  const record = args as JsonObject
+  for (const key of Object.keys(record)) if (key !== 'path') return errorResult('INVALID_ARGUMENT', `Unknown argument "${key}".`)
+  if (record.path === undefined) return errorResult('INVALID_ARGUMENT', 'Missing argument "path".')
+  const path = normalizeNotePath(record.path)
+  if (!path) return errorResult('INVALID_ARGUMENT', 'path must be the vault path of a Markdown (.md) note, for example "Projects/Plan.md".')
+  if (!ports.noteExists(path)) return errorResult('INVALID_ARGUMENT', `path "${path}" is not an existing Markdown note in the vault.`)
+  let status = ports.tasks()
+  let failure = statusError(status)
+  if (failure) return failure
+  if (status.state !== 'ready' || typeof status.api.queryTasks !== 'function') return errorResult('TASKS_API_UNAVAILABLE', 'The installed Tasks plugin does not offer apiV1.queryTasks. Update the Tasks plugin.')
+  let markdown: string
+  try { markdown = await ports.readNote(path) } catch { return errorResult('INTERNAL', `Could not read "${path}".`) }
+  status = ports.tasks()
+  failure = statusError(status)
+  if (failure) return failure
+  if (status.state !== 'ready' || typeof status.api.queryTasks !== 'function') return errorResult('TASKS_API_UNAVAILABLE', 'The installed Tasks plugin does not offer apiV1.queryTasks. Update the Tasks plugin.')
+  const scan = scanTasksBlocks(markdown)
+  const blocks: JsonObject[] = []
+  const details: string[] = []
+  let errors = 0
+  for (const block of scan.blocks) {
+    try {
+      const tasks = status.api.queryTasks(block.query, path)
+      if (!Array.isArray(tasks)) throw new Error('Tasks returned an invalid query result.')
+      const paths = new Set<string>()
+      for (const task of tasks as Array<{ path?: unknown } | null>) if (task && typeof task === 'object' && typeof task.path === 'string') paths.add(task.path)
+      blocks.push({ line: block.line, ok: true, tasks: tasks.length, notes: paths.size })
+      details.push(`Line ${block.line}: OK — ${tasks.length === 0 ? 'the block shows no task now' : `finds ${tasks.length} tasks in ${paths.size} notes`}`)
+    } catch (error) {
+      errors++
+      const message = queryErrorText(error, Math.min(400, Math.floor(2800 / scan.blocks.length)))
+      blocks.push({ line: block.line, ok: false, error: message })
+      let detail = `Line ${block.line}: ${message}`
+      const raw = error instanceof Error ? error.message : ''
+      if (/^JavaScript is now disabled in Tasks queries by default\./.test(raw)) detail += '\nJavaScript is off in Tasks settings; only the user can turn it on.'
+      const problem = /Problem line:\s*"((?:group|sort) by [\w.]+)(?:\s+reverse)?"/i.exec(raw)?.[1]
+      if (problem && !GROUP_NAMES.split(', ').includes(problem.split(/\s+/)[2].toLowerCase())) {
+        detail += `\nTasks groups by: ${GROUP_NAMES}. Tasks has no property for a person; a name written in task text cannot be a group.`
+        if (ports.dataviewEnabled?.()) detail += ' A Dataview `TASK … GROUP BY outlinks[0]` block groups tasks by the first link in the task text.'
+      }
+      details.push(detail)
+    }
+  }
+  // Show repeated guidance once to keep the result under the shared ceiling.
+  const seen = new Set<string>()
+  const compact = details.map((detail) => detail.split('\n').filter((line) => {
+    if (!line.startsWith('Tasks groups by:') && !line.startsWith('JavaScript is off')) return true
+    if (seen.has(line)) return false
+    seen.add(line); return true
+  }).join('\n'))
+  const text = [`Checked ${blocks.length} blocks; ${errors} show an error.`, ...compact, ...(scan.omitted ? [`${scan.omitted} additional blocks were left out.`] : []), 'Callout-quoted tasks blocks are not checked.', ...(errors ? ['The note is saved as it is and those blocks show the error until they are corrected.'] : [])].join('\n')
+  const result: ToolResult = { content: [{ type: 'text', text }], structuredContent: { path, blocks, omitted: scan.omitted }, _meta: { [META_EVIDENCE_PATHS]: [path] } }
+  if (serializedResultChars(result) > TOOL_MAX_RESULT_CHARS) return errorResult('TASKS_FAILED', 'The query check result exceeds the result limit.')
+  return result
+}
+
 const HOST_MEMBERS = ['describeAssets', 'readAsset', 'toolAvailability']
 
 export function createBridgeRuntime(ports: BridgePorts, version: string): BridgeRuntime {
@@ -334,7 +431,7 @@ export function createBridgeRuntime(ports: BridgePorts, version: string): Bridge
       if (disposed) throw new Error('Provider disposed')
       // Verbex may have loaded after this plugin: re-check at every describe().
       syncHostMembers()
-      return JSON.parse(JSON.stringify(buildDescriptor(version, ports.hostSupported()))) as JsonObject
+      return JSON.parse(JSON.stringify(buildDescriptor(version, ports.hostSupported(), ports.savedNoteHintSupported?.() === true))) as JsonObject
     },
     async callTool(name: string, args: unknown, ctx?: InvocationContext): Promise<ToolResult> {
       if (disposed) return errorResult('DISPOSED', 'Verbex Tasks Bridge is shutting down.')
@@ -342,7 +439,7 @@ export function createBridgeRuntime(ports: BridgePorts, version: string): Bridge
       if (ctx?.signal?.aborted) return errorResult('CANCELLED', 'The call was cancelled.')
       if (!ports.hostSupported()) return errorResult('HOST_UNSUPPORTED', 'Verbex Tasks Bridge needs a newer Verbex.')
       try {
-        const result = await toolToggleDone(ports, args)
+        const result = name === 'toggle_done' ? await toolToggleDone(ports, args) : await toolCheckNoteQueries(ports, args)
         return ctx?.signal?.aborted ? errorResult('CANCELLED', 'The call was cancelled.') : result
       } catch (error) {
         return errorResult('INTERNAL', `Unexpected error: ${boundedMessage(error)}`)

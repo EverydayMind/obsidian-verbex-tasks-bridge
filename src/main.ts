@@ -1,6 +1,6 @@
 import { Notice, Plugin, TFile, getLanguage } from 'obsidian'
 import { createBridgeRuntime, type BridgeRuntime } from './provider/provider'
-import { tasksStatus, hostSupport, pickLocale, verbexNeedsUpdate } from './provider/hostSupport'
+import { tasksStatus, hostSupport, contractSupport, pluginEnabled, pickLocale, verbexNeedsUpdate } from './provider/hostSupport'
 import { AGENT_CAPABILITY_PROVIDER, PROVIDERS_CHANGED_EVENT } from './provider/protocol'
 import { BridgeSettingTab } from './settings/settingTab'
 
@@ -28,6 +28,8 @@ export default class VerbexTasksBridge extends Plugin {
     this.runtime = createBridgeRuntime(
       {
         hostSupported: () => hostSupport(app) === 'supported',
+        savedNoteHintSupported: () => contractSupport(app, 'saved-note-hint-v1') === 'supported',
+        dataviewEnabled: () => pluginEnabled(app, 'dataview'),
         tasks: () => tasksStatus(app),
         locale: obsidianLocale,
         noteExists: (path) => {
