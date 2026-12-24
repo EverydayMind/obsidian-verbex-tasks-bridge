@@ -245,7 +245,7 @@ group by path
 
 ## Response format
 
-When you provide a Tasks query, always wrap it in a `<verbex_block>` tag and add a one-line description of which tasks it shows. When inserting into an existing file, set the `filename` attribute:
+When the request is to create or change a note, save the query in that note with a file tool and do not repeat the block in the answer. When you only show a query in the chat, wrap it in a `<verbex_block>` tag and add a one-line description of which tasks it shows. When inserting into an existing file, set the `filename` attribute:
 
 <verbex_block filename="path/file.md" language="markdown">
 > Shows unfinished tasks that are due today or overdue, in priority order.
