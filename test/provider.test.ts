@@ -33,7 +33,7 @@ describe('describe()', () => {
     expect(tool._meta).toEqual({
       'dev.agentinterop/effect': 'pure',
       'dev.agentinterop/group': 'core',
-      'dev.agentinterop/keywords': ['할 일', '작업 완료', 'task', 'todo', 'to-do', 'action item', 'mark done', 'check off'],
+      'dev.agentinterop/keywords': ['할 일', '작업 완료', '완료 처리', '완료 표시', '완료했', 'task', 'todo', 'to-do', 'action item', 'mark done', 'mark complete', 'mark as done', 'check off'],
       'dev.agentinterop/maxResultChars': TOOL_MAX_RESULT_CHARS,
       'dev.agentinterop/codeBlockLanguages': ['tasks'],
     })

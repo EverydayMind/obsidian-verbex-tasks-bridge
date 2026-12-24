@@ -12,7 +12,7 @@ export const MAX_LINE_CHARS = 2000
 export const MAX_PATH_CHARS = 512
 /** Per-tool result ceiling (host maximum is 40,000). The returned task text itself is cut lower, in provider.ts. */
 export const TOOL_MAX_RESULT_CHARS = 8000
-export const KEYWORDS = ['할 일', '작업 완료', 'task', 'todo', 'to-do', 'action item', 'mark done', 'check off']
+export const KEYWORDS = ['할 일', '작업 완료', '완료 처리', '완료 표시', '완료했', 'task', 'todo', 'to-do', 'action item', 'mark done', 'mark complete', 'mark as done', 'check off']
 export const CODE_BLOCK_LANGUAGES = ['tasks']
 
 const DESCRIPTION =

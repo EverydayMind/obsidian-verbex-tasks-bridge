@@ -1,7 +1,7 @@
 ---
 name: Obsidian Tasks Guide
-description: Helps with Tasks plugin queries, task notation, recurring schedules, and filtering, sorting, and grouping.
-trigger_keywords: [tasks, to-do, todo, to-do list, checkbox, recurring schedule, recurring task, due date, remaining tasks, overdue tasks]
+description: Helps mark tasks done (with the next occurrence of a recurring task) and write Tasks queries, task notation, recurring schedules, filters, sorting and groups.
+trigger_keywords: [tasks, to-do, todo, to-do list, checkbox, recurring schedule, recurring task, due date, remaining tasks, overdue tasks, mark complete, mark as done]
 applies_to: [markdown]
 preferred-tools:
   - plg__verbex-tasks-bridge__toggle_done

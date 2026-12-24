@@ -1,7 +1,7 @@
 ---
 name: Obsidian Tasks 사용법
-description: Tasks 플러그인 쿼리, 태스크 표기법, 반복 일정, 필터·정렬·그룹핑을 돕습니다.
-trigger_keywords: [tasks, 태스크, 할일, 할 일 목록, 체크박스, 반복 일정, 반복 작업, 마감일]
+description: 할 일을 완료 처리할 때(반복 작업이면 다음 회차까지)와 Tasks 쿼리, 태스크 표기법, 반복 일정, 필터·정렬·그룹핑을 돕습니다.
+trigger_keywords: [tasks, 태스크, 할일, 할 일 목록, 체크박스, 반복 일정, 반복 작업, 마감일, 완료 처리, 완료 표시, 완료했]
 applies_to: [markdown]
 preferred-tools:
   - plg__verbex-tasks-bridge__toggle_done
