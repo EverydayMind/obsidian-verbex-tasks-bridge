@@ -373,7 +373,8 @@ const foundText = (found: TaskCount): string => `finds ${found.tasks} tasks in $
  */
 function quotedFilterText(query: string, found: TaskCount, count: (query: string) => TaskCount, first: boolean, room: number): string | null {
   try {
-    const plain = withoutDeadQuotes(query, (filter) => count(filter).tasks)
+    const scope = /^[ \t]*ignore global query[ \t]*$/im.test(query) ? 'ignore global query\n' : ''
+    const plain = withoutDeadQuotes(query, (filter) => count(scope + filter).tasks)
     if (!plain) return null
     const without = count(plain.query)
     if (without.tasks === found.tasks) return null

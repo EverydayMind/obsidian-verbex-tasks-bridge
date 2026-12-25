@@ -83,6 +83,25 @@ describe('quotation marks around a filter value', () => {
     expect(texts(result).match(/^Write: /gm)).toHaveLength(40)
     expect(JSON.stringify(result.content).length + JSON.stringify(result.structuredContent).length).toBeLessThan(8000)
   })
+  it('looks for the marks among the same tasks as the block', async () => {
+    // The global query of the settings holds the search to one folder; the block sets it aside.
+    const global = (query: string) => {
+      const all = engine(query.replace(/^ignore global query\n/, ''))
+      return query.startsWith('ignore global query') ? all : all.filter((task) => task.path.startsWith('Archive/'))
+    }
+    const text = texts(await check(fence('ignore global query\ndescription includes "hello"'), global))
+    expect(text).toContain('Line 1: OK — finds 1 tasks in 1 notes')
+  })
+  it('leaves a value alone that would join its line with the next one', () => {
+    expect(withoutDeadQuotes('description includes "x\\"\nnot done', () => 0)).toBeNull()
+  })
+  it('passes over a long line without marks at once', () => {
+    const asked: string[] = []
+    const started = Date.now()
+    expect(withoutDeadQuotes(`description includes ${'A'.repeat(200_000)}`, (filter) => asked.push(filter))).toBeNull()
+    expect(asked).toEqual([])
+    expect(Date.now() - started).toBeLessThan(500)
+  })
   it('does not take the marks around a whole filter for marks around its value', () => {
     expect(withoutDeadQuotes('"path includes 20 Meetings" OR "path includes Archive"', () => 0)).toBeNull()
     expect(withoutDeadQuotes('path includes 20 Meetings\nsort by due', () => 0)).toBeNull()
