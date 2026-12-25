@@ -1,6 +1,7 @@
 import { buildToolAvailability } from './availability'
 import { describeAgentAssets, readAgentAsset } from './agentSkills'
 import { MAX_LINE_CHARS, MAX_PATH_CHARS, TOOL_MAX_RESULT_CHARS, buildDescriptor } from './descriptor'
+import { withoutDeadQuotes } from './quotedFilters'
 import type { TasksStatus } from './hostSupport'
 import {
   InvocationContext,
@@ -362,6 +363,27 @@ function queryErrorText(error: unknown, limit: number): string {
   return message.replace(/\r\n?/g, '\n').split('\n').filter((line) => line.trim()).slice(0, 2).join('\n').slice(0, limit)
 }
 
+type TaskCount = { tasks: number; notes: number }
+
+const foundText = (found: TaskCount): string => `finds ${found.tasks} tasks in ${found.notes} notes`
+
+/**
+ * What quotation marks around a filter value do to a block, or null when they change nothing.
+ * Tasks shows no error for them: the block is empty, or a "does not include" line leaves nothing out.
+ */
+function quotedFilterText(query: string, found: TaskCount, count: (query: string) => TaskCount, first: boolean, room: number): string | null {
+  try {
+    const plain = withoutDeadQuotes(query, (filter) => count(filter).tasks)
+    if (!plain) return null
+    const without = count(plain.query)
+    if (without.tasks === found.tasks) return null
+    // The two lines differ by the marks alone. Shown without the first one, the second reads as what is already there.
+    const lines = plain.lines.map(({ now, write }) => `\nNow: ${now}\nWrite: ${write}`).join('')
+    const reason = first ? 'Tasks searches for the quotation marks too, and no task has them. Without them' : 'Without the quotation marks'
+    return `${found.tasks === 0 ? 'shows no task' : foundText(found)}. ${reason} the block ${without.tasks === 0 ? 'shows no task' : foundText(without)}.${lines.length <= room ? lines : ''}`
+  } catch { return null }
+}
+
 async function toolCheckNoteQueries(ports: BridgePorts, args: unknown): Promise<ToolResult> {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return errorResult('INVALID_ARGUMENT', 'Arguments must be an object.')
   const record = args as JsonObject
@@ -381,20 +403,29 @@ async function toolCheckNoteQueries(ports: BridgePorts, args: unknown): Promise<
   if (failure) return failure
   if (status.state !== 'ready' || typeof status.api.queryTasks !== 'function') return errorResult('TASKS_API_UNAVAILABLE', 'The installed Tasks plugin does not offer apiV1.queryTasks. Update the Tasks plugin.')
   const scan = scanTasksBlocks(markdown)
+  const api = status.api
+  const count = (query: string): TaskCount => {
+    const tasks = api.queryTasks?.(query, path)
+    if (!Array.isArray(tasks)) throw new Error('Tasks returned an invalid query result.')
+    const paths = new Set<string>()
+    for (const task of tasks as Array<{ path?: unknown } | null>) if (task && typeof task === 'object' && typeof task.path === 'string') paths.add(task.path)
+    return { tasks: tasks.length, notes: paths.size }
+  }
+  const room = Math.min(400, Math.floor(2800 / Math.max(1, scan.blocks.length)))
   const blocks: JsonObject[] = []
   const details: string[] = []
   let errors = 0
+  let quoted = 0
   for (const block of scan.blocks) {
     try {
-      const tasks = status.api.queryTasks(block.query, path)
-      if (!Array.isArray(tasks)) throw new Error('Tasks returned an invalid query result.')
-      const paths = new Set<string>()
-      for (const task of tasks as Array<{ path?: unknown } | null>) if (task && typeof task === 'object' && typeof task.path === 'string') paths.add(task.path)
-      blocks.push({ line: block.line, ok: true, tasks: tasks.length, notes: paths.size })
-      details.push(`Line ${block.line}: OK — ${tasks.length === 0 ? 'the block shows no task now' : `finds ${tasks.length} tasks in ${paths.size} notes`}`)
+      const found = count(block.query)
+      const problem = quotedFilterText(block.query, found, count, quoted === 0, Math.min(400, Math.floor(4200 / scan.blocks.length)))
+      if (problem) quoted++
+      blocks.push({ line: block.line, ok: !problem, ...found })
+      details.push(`Line ${block.line}: ${problem ?? `OK — ${found.tasks === 0 ? 'the block shows no task now' : foundText(found)}`}`)
     } catch (error) {
       errors++
-      const message = queryErrorText(error, Math.min(400, Math.floor(2800 / scan.blocks.length)))
+      const message = queryErrorText(error, room)
       blocks.push({ line: block.line, ok: false, error: message })
       let detail = `Line ${block.line}: ${message}`
       const raw = error instanceof Error ? error.message : ''
@@ -414,7 +445,7 @@ async function toolCheckNoteQueries(ports: BridgePorts, args: unknown): Promise<
     if (seen.has(line)) return false
     seen.add(line); return true
   }).join('\n'))
-  const text = [`Checked ${blocks.length} blocks; ${errors} show an error.`, ...compact, ...(scan.omitted ? [`${scan.omitted} additional blocks were left out.`] : []), 'Callout-quoted tasks blocks are not checked.', ...(errors ? ['The note is saved as it is and those blocks show the error until they are corrected.'] : [])].join('\n')
+  const text = [`Checked ${blocks.length} blocks; ${quoted > 0 ? `${errors + quoted} with a problem` : `${errors} show an error`}.`, ...compact, ...(scan.omitted ? [`${scan.omitted} additional blocks were left out.`] : []), 'Callout-quoted tasks blocks are not checked.', ...(errors ? ['The note is saved as it is and those blocks show the error until they are corrected.'] : [])].join('\n')
   const result: ToolResult = { content: [{ type: 'text', text }], structuredContent: { path, blocks, omitted: scan.omitted }, _meta: { [META_EVIDENCE_PATHS]: [path] } }
   if (serializedResultChars(result) > TOOL_MAX_RESULT_CHARS) return errorResult('TASKS_FAILED', 'The query check result exceeds the result limit.')
   return result
